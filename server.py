@@ -20,7 +20,11 @@ def add_cors_headers(resp):
 connected = set()
 async_loop = None
 collision_count = 0  # <-- new: server-tracked collisions
-
+last_capture = {
+    "image": None,
+    "timestamp": 0,
+    "position": None
+}
 FLOOR_HALF = 50  # index.html uses PlaneGeometry(100, 100) centered at origin
 
 def corner_to_coords(corner: str, margin=5):
@@ -37,14 +41,19 @@ def corner_to_coords(corner: str, margin=5):
 # WebSocket Handler
 # ---------------------------
 async def ws_handler(websocket, path=None):
-    global collision_count
+    global collision_count, last_capture
     print("Client connected via WebSocket")
     connected.add(websocket)
     try:
         async for message in websocket:
-            # Record any simulator messages and increment collision_count on "collision"
             try:
                 data = json.loads(message)
+                # Store latest capture image
+                if isinstance(data, dict) and data.get("type") == "capture_image_response":
+                    last_capture["image"] = data.get("image")
+                    last_capture["timestamp"] = data.get("timestamp", 0)
+                    last_capture["position"] = data.get("position")
+                # Count collisions
                 if isinstance(data, dict) and data.get("type") == "collision" and data.get("collision"):
                     collision_count += 1
             except Exception:
@@ -54,7 +63,6 @@ async def ws_handler(websocket, path=None):
         print("Client disconnected")
     finally:
         connected.remove(websocket)
-
 def broadcast(msg: dict):
     if not connected:
         return False
@@ -172,6 +180,17 @@ def reset():
         return jsonify({'status': 'reset done (no simulators connected)', 'collisions': collision_count})
     return jsonify({'status': 'reset broadcast', 'collisions': collision_count})
 
+@app.route('/last_capture', methods=['GET'])
+def last_capture_endpoint():
+    if not last_capture["image"]:
+        return jsonify({"error": "No capture yet"}), 404
+    return jsonify({
+        "image": last_capture["image"],
+        "timestamp": last_capture["timestamp"],
+        "position": last_capture["position"]
+    })
+
+
 # ---------------------------
 # Flask Thread
 # ---------------------------
@@ -187,6 +206,28 @@ async def main():
     ws_server = await websockets.serve(ws_handler, "localhost", 8080)
     print("WebSocket server started on ws://localhost:8080")
     await ws_server.wait_closed()
+    
+
+# ...existing code...
+
+@app.route('/', methods=['GET'])
+def home():
+    return (
+        "<h2>Robot Simulator API</h2>"
+        "<ul>"
+        "<li>POST /move</li>"
+        "<li>POST /move_rel</li>"
+        "<li>POST /stop</li>"
+        "<li>POST /capture</li>"
+        "<li>POST /goal</li>"
+        "<li>POST /obstacles/positions</li>"
+        "<li>POST /obstacles/motion</li>"
+        "<li>GET /collisions</li>"
+        "<li>POST /reset</li>"
+        "</ul>"
+    )
+
+# ...existing code...
 
 # ---------------------------
 # Entry
